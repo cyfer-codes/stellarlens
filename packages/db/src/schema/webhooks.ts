@@ -45,6 +45,8 @@ export const webhookDeliveries = pgTable(
   },
   (table) => [
     index("webhook_deliveries_webhook_id_idx").on(table.webhookId),
-    index("webhook_deliveries_event_id_idx").on(table.eventId)
+    index("webhook_deliveries_event_id_idx").on(table.eventId),
+    // Supports the retention prune job: range scan on created_at, oldest first.
+    index("webhook_deliveries_created_at_idx").on(table.createdAt)
   ]
 );

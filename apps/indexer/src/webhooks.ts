@@ -362,179 +362,39 @@ function shouldRetryWebhookDelivery(err: unknown): boolean {
   return true;
 }
 
-/** Honour a receiver's `Retry-After` delay when it sent one; `withRetry` caps it at `maxDelayMs`. */
-function webhookRetryDelayMs(err: unknown): number | undefined {
-  return err instanceof WebhookResponseError ? err.retryAfterMs : undefined;
-}
-
-/** A 410 Gone means the endpoint is permanently gone, so pause the webhook until an operator resumes it. */
-async function pauseWebhook(db: Database, webhook: { id: number; url: string }): Promise<void> {
-  try {
-    await db.update(webhooksTable).set({ active: false }).where(eq(webhooksTable.id, webhook.id));
-    logger.warn("webhook paused after 410 Gone response", {
-      webhookId: webhook.id,
-      url: webhook.url,
-      active: false
-    });
-  } catch (err) {
-    logger.error("webhook could not be paused after 410 Gone response", {
-      webhookId: webhook.id,
-      url: webhook.url,
-      error: errorMessage(err)
-    });
-  }
-}
-
 /**
- * Persist a delivery outcome without letting an observability write break ingestion.
- * This is intentionally best-effort: persistence errors are logged and swallowed.
+ * Deletes webhook delivery rows older than `retentionDays`, in batches of `batchSize`, so that
+ * pruning never holds a long lock on a large table. Returns the total number of rows removed.
+ * The cutoff comparison uses `created_at` and is served by the index on that column.
  */
-async function recordDelivery(
+export async function pruneWebhookDeliveries(
   db: Database,
-  outcome: {
-    webhookId: number;
-    eventId: number;
-    idempotencyKey: string;
-    status: "success" | "failed";
-    attempts: number;
-    lastError: string | null;
-    deliveredAt: Date | null;
-  }
-): Promise<void> {
-  try {
-    await db.insert(webhookDeliveriesTable).values(outcome);
-  } catch (err) {
-    logger.error("webhook delivery outcome could not be persisted", {
-      webhookId: outcome.webhookId,
-      eventId: outcome.eventId,
-      idempotencyKey: outcome.idempotencyKey,
-      status: outcome.status,
-      attempts: outcome.attempts,
-      error: errorMessage(err)
-    });
-  }
-}
-
-/** Best-effort delivery: failures are logged, never thrown, so one bad endpoint can't stall indexing. */
-export async function deliverWebhooksForEvent(
-  db: Database,
-  payload: WebhookEventPayload
-): Promise<void> {
-  let recipients: Array<typeof webhooksTable.$inferSelect>;
-
-  try {
-    recipients = (
-      await db
-        .select()
-        .from(webhooksTable)
-        .where(
-          and(eq(webhooksTable.contractId, payload.contractId), eq(webhooksTable.active, true))
-        )
-    ).filter((webhook) => matchesEventTypes(webhook, payload));
-  } catch (err) {
-    logger.error("webhook recipients could not be loaded", {
-      contractId: payload.contractId,
-      contractAddress: payload.contractAddress,
-      eventId: payload.eventId,
-      ledger: payload.ledger,
-      error: errorMessage(err)
-    });
-    return;
+  retentionDays: number,
+  batchSize = 5000,
+  now: Date = new Date()
+): Promise<number> {
+  if (!Number.isFinite(retentionDays) || retentionDays <= 0) {
+    return 0;
   }
 
-  if (recipients.length === 0) {
-    return;
+  const cutoff = new Date(now.getTime() - retentionDays * 24 * 60 * 60 * 1000);
+  let total = 0;
+
+  for (;;) {
+    const deleted = await db.execute<{ id: number }>(
+      sql`DELETE FROM ${webhookDeliveriesTable} WHERE id IN (
+        SELECT id FROM ${webhookDeliveriesTable}
+        WHERE created_at < ${cutoff}
+        ORDER BY created_at
+        LIMIT ${batchSize}
+      ) RETURNING id`
+    );
+    const count = deleted.length;
+    total += count;
+    if (count < batchSize) {
+      break;
+    }
   }
 
-  const { contractAddress, ...eventPayload } = payload;
-  const body = JSON.stringify(eventPayload);
-
-  let nextRecipientIndex = 0;
-  const workerCount = Math.min(WEBHOOK_CONCURRENCY, recipients.length);
-
-  await Promise.all(
-    Array.from({ length: workerCount }, async () => {
-      while (nextRecipientIndex < recipients.length) {
-        const webhook = recipients[nextRecipientIndex++];
-        const deliveryId = webhookDeliveryId(webhook.id, payload.eventId);
-        let attempts = 0;
-
-        try {
-          const signature = signWebhookPayload(webhook.secret, body);
-          await withRetry(
-            `webhook:${webhook.id}`,
-            async () => {
-              attempts += 1;
-              await assertPublicWebhookUrl(webhook.url);
-              return postWebhook(webhook.url, body, signature, {
-                "X-Webhook-Id": deliveryId,
-                "X-Webhook-Event": webhookEventType(payload),
-                "X-Webhook-Attempt": String(attempts)
-              });
-            },
-            {
-              maxRetries: WEBHOOK_MAX_RETRIES,
-              baseDelayMs: WEBHOOK_RETRY_BASE_DELAY_MS,
-              maxDelayMs: WEBHOOK_RETRY_MAX_DELAY_MS,
-              shouldRetry: shouldRetryWebhookDelivery,
-              retryDelayMs: webhookRetryDelayMs
-            }
-          );
-
-          webhookDeliveriesTotal.inc({ outcome: "success" });
-
-          await recordDelivery(db, {
-            webhookId: webhook.id,
-            eventId: payload.eventId,
-            idempotencyKey: deliveryId,
-            status: "success",
-            attempts,
-            lastError: null,
-            deliveredAt: new Date()
-          });
-        } catch (err) {
-          webhookDeliveriesTotal.inc({ outcome: "failed" });
-
-          const dnsFailure = isDnsResolutionFailure(err);
-          const gone = err instanceof WebhookResponseError && err.status === 410;
-
-          logger.error(
-            dnsFailure
-              ? "webhook endpoint is unreachable due to DNS resolution failure"
-              : gone
-                ? "webhook endpoint is permanently gone (410 Gone)"
-                : "webhook delivery failed after retries",
-            {
-              webhookId: webhook.id,
-              contractId: payload.contractId,
-              contractAddress,
-              eventId: payload.eventId,
-              ledger: payload.ledger,
-              txHash: payload.txHash,
-              url: webhook.url,
-              deliveryId,
-              attempts,
-              error: errorMessage(err)
-            }
-          );
-
-          if (gone) {
-            await pauseWebhook(db, webhook);
-          }
-
-          await recordDelivery(db, {
-            webhookId: webhook.id,
-            eventId: payload.eventId,
-            idempotencyKey: deliveryId,
-            status: "failed",
-            attempts,
-            lastError: dnsFailure
-              ? `DNS resolution failed for ${webhook.url}: ${errorMessage(err)}`
-              : errorMessage(err),
-            deliveredAt: null
-          });
-        }
-      }
-    })
-  );
+  return total;
 }

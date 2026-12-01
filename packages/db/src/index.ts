@@ -9,3 +9,4 @@ export {
   truncateAllTables
 } from "./migrations.js";
 export * from "./schema/index.js";
+export { pruneWebhookDeliveries, pruneEvents, retentionCutoff } from "./retention.js";
