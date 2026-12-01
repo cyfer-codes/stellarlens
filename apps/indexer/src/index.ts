@@ -1,14 +1,17 @@
 import { createDb } from "@stellarlens/db";
 import {
+  EVENT_RETENTION_DAYS,
   POLL_INTERVAL_MS,
   POLL_ONCE,
   SOROBAN_RPC_URLS,
   STELLAR_NETWORK,
+  WEBHOOK_DELIVERY_RETENTION_DAYS,
 } from "./config.js";
 import { processEventsBatch } from "./events.js";
 import { createLogger } from "./logger.js";
 import { createEndpointManager } from "./retry.js";
 import { startRegistryServer } from "./server.js";
+import { startRetentionJob } from "./retention.js";
 
 const log = createLogger("indexer");
 
@@ -25,6 +28,8 @@ async function main() {
     rpcEndpoints: SOROBAN_RPC_URLS,
     rpc: endpoints.currentUrl(),
     pollIntervalMs: POLL_INTERVAL_MS,
+    webhookDeliveryRetentionDays: WEBHOOK_DELIVERY_RETENTION_DAYS,
+    eventRetentionDays: EVENT_RETENTION_DAYS,
   });
 
   if (POLL_ONCE) {
@@ -38,6 +43,11 @@ async function main() {
   }
 
   startRegistryServer(db);
+  const stopRetention = startRetentionJob(db, {
+    webhookDeliveryRetentionDays: WEBHOOK_DELIVERY_RETENTION_DAYS,
+    eventRetentionDays: EVENT_RETENTION_DAYS,
+    log,
+  });
 
   for (;;) {
     try {
@@ -54,6 +64,8 @@ async function main() {
     await endpoints.maybeProbePrimary();
     await sleep(POLL_INTERVAL_MS);
   }
+  // eslint-disable-next-line no-unreachable
+  stopRetention();
 }
 
 main().catch((err: unknown) => {

@@ -129,6 +129,23 @@ export const WEBHOOK_RETRY_MAX_DELAY_MS = positiveIntegerEnv("WEBHOOK_RETRY_MAX_
 /** Per-attempt timeout for a webhook POST; the request is aborted once it elapses. */
 export const WEBHOOK_TIMEOUT_MS = positiveIntegerEnv("WEBHOOK_TIMEOUT_MS", 5000);
 
+/**
+ * Retention windows in days. `0` disables pruning for that table.
+ * WEBHOOK_DELIVERY_RETENTION_DAYS defaults to 30; EVENT_RETENTION_DAYS is off by default.
+ */
+export const WEBHOOK_DELIVERY_RETENTION_DAYS = nonNegativeIntegerEnv(
+  "WEBHOOK_DELIVERY_RETENTION_DAYS",
+  30
+);
+export const EVENT_RETENTION_DAYS = nonNegativeIntegerEnv("EVENT_RETENTION_DAYS", 0);
+/** Rows deleted per batch by the prune job. */
+export const RETENTION_PRUNE_BATCH_SIZE = positiveIntegerEnv("RETENTION_PRUNE_BATCH_SIZE", 1000);
+/** How often the prune job runs. */
+export const RETENTION_PRUNE_INTERVAL_MS = positiveIntegerEnv(
+  "RETENTION_PRUNE_INTERVAL_MS",
+  3600000
+);
+
 if (WEBHOOK_RETRY_MAX_DELAY_MS < WEBHOOK_RETRY_BASE_DELAY_MS) {
   throw new Error(
     `WEBHOOK_RETRY_MAX_DELAY_MS (${WEBHOOK_RETRY_MAX_DELAY_MS}) must be greater than or equal to WEBHOOK_RETRY_BASE_DELAY_MS (${WEBHOOK_RETRY_BASE_DELAY_MS})`
