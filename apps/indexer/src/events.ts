@@ -210,6 +210,7 @@ export async function processEventsBatch(
   const registeredContracts = await loadRegisteredContracts(db, STELLAR_NETWORK);
   if (registeredContracts.size === 0) {
     endCycle();
+    return { indexedCount: 0, cursor: null };
     return { indexedCount: 0, cursor: null, caughtUp: true };
   }
 
@@ -222,6 +223,56 @@ export async function processEventsBatch(
   // re-fetched and deduped by the existing unique constraints).
   const contractAddresses = [...registeredContracts.keys()];
   const chunks = chunkContractIds(contractAddresses);
+
+  const startLedger = cursor
+    ? undefined
+    : (await withRetry("getLatestLedger", () => server._getLatestLedger())).sequence;
+
+  const responses: Awaited<ReturnType<rpc.Server["_getEvents"]>>[] = [];
+  try {
+    for (const chunk of chunks) {
+      const request = cursor
+        ? { filters: chunk.filters, cursor, limit: EVENTS_BATCH_LIMIT }
+        : { filters: chunk.filters, startLedger: startLedger!, limit: EVENTS_BATCH_LIMIT };
+      responses.push(await withRetry("getEvents", () => server._getEvents(request)));
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    await recordHeartbeat(db, {
+      lastPolledAt: new Date(),
+      lastLedger: 0,
+      latestNetworkLedger: 0,
+      lastError: message
+    });
+    throw error;
+  }
+
+  const response = {
+    events: responses.flatMap((r) => r.events),
+    cursor: responses.length > 0 ? responses[responses.length - 1].cursor : cursor ?? "",
+    latestLedger: responses.reduce((max, r) => Math.max(max, r.latestLedger), 0)
+  };
+
+  const highestEventLedger = response.events.reduce((max, e) => Math.max(max, e.ledger), 0);
+
+  await recordHeartbeat(db, {
+    lastPolledAt: new Date(),
+    lastLedger: highestEventLedger > 0 ? highestEventLedger : response.latestLedger,
+    latestNetworkLedger: response.latestLedger,
+    lastError: null
+  const request = cursor
+    ? { filters: [{ type: "contract" as const }], cursor, limit: EVENTS_BATCH_LIMIT }
+    : {
+      filters: [{ type: "contract" as const }],
+      startLedger: (await withRetry("getLatestLedger", () => server._getLatestLedger(), {
+        onRetry: () => rpcRetriesTotal.inc({ method: "getLatestLedger" })
+      })).sequence,
+      limit: EVENTS_BATCH_LIMIT
+    };
+
+  const response = await withRetry("getEvents", () => server._getEvents(request), {
+    onRetry: () => rpcRetriesTotal.inc({ method: "getEvents" })
+  });
 
   let startLedger: number | undefined = undefined;
   if (!cursor) {
@@ -412,5 +463,10 @@ async function indexEventsPage(
     await deliverWebhooksForEvent(db, payload);
   }
 
+  eventsIndexedTotal.inc(indexedCount);
+  indexerLagLedgers.set(Math.max(0, response.latestLedger - response.events.at(-1)!.ledger));
+  endCycle();
+
+  return { indexedCount, cursor: response.cursor };
   return indexedCount;
 }
