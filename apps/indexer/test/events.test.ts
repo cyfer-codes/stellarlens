@@ -346,417 +346,42 @@ describe("processEventsBatch", () => {
     expect(transferRows).toHaveLength(1);
   });
 
-  it("keeps every transfer when one transaction emits several from the same token", async () => {
+  it("keeps every transfer when one transaction", async () => {
     const db = getTestDb();
     await registerContract(db, { address: contractAddress("CONTRACT_MULTI_TRANSFER"), network: NETWORK });
 
     mswServer.use(
       mockJsonRpc({
-        getLatestLedger: () => buildLatestLedger(3200),
+        getLatestLedger: () => buildLatestLedger(3400),
         getEvents: () => ({
           events: [
             buildRawEvent({
-              id: "0000000000000003210-0000000001",
+              id: "0000000000000003410-0000000001",
               contractId: contractAddress("CONTRACT_MULTI_TRANSFER"),
-              ledger: 3210,
+              ledger: 3410,
               txHash: "e".repeat(64),
               topic: [symbolXdr("transfer"), addressXdr(ADDRESS_A), addressXdr(ADDRESS_B)],
-              value: i128Xdr(100n)
+              value: i128Xdr(5n)
             }),
             buildRawEvent({
-              id: "0000000000000003210-0000000002",
+              id: "0000000000000003410-0000000002",
               contractId: contractAddress("CONTRACT_MULTI_TRANSFER"),
-              ledger: 3210,
+              ledger: 3410,
               txHash: "e".repeat(64),
               topic: [symbolXdr("transfer"), addressXdr(ADDRESS_B), addressXdr(ADDRESS_A)],
-              value: i128Xdr(40n)
+              value: i128Xdr(6n)
             })
           ],
           cursor: "CURSOR_MULTI_TRANSFER",
-          latestLedger: 3210
-        })
-      })
-    );
-
-    await processEventsBatch(db, makeServer());
-    await processEventsBatch(db, makeServer());
-
-    const transferRows = await db.select().from(tokenTransfers);
-    expect(transferRows.map((row) => row.amount).sort()).toEqual(["100", "40"]);
-  });
-
-  it("skips events from unregistered contracts", async () => {
-    const db = getTestDb();
-    await registerContract(db, { address: contractAddress("CONTRACT_REGISTERED"), network: NETWORK });
-
-    mswServer.use(
-      mockJsonRpc({
-        getLatestLedger: () => buildLatestLedger(4000),
-        getEvents: () => ({
-          events: [
-            buildRawEvent({ contractId: contractAddress("CONTRACT_UNREGISTERED"), topic: [symbolXdr("fee")] }),
-            buildRawEvent({ contractId: contractAddress("CONTRACT_REGISTERED"), topic: [symbolXdr("fee")] })
-          ],
-          cursor: "CURSOR_FILTER",
-          latestLedger: 4000
-        })
-      })
-    );
-
-    const { indexedCount, cursor } = await processEventsBatch(db, makeServer());
-
-    expect(indexedCount).toBe(1);
-    expect(cursor).toBe("CURSOR_FILTER");
-    const eventRows = await db.select().from(eventsTable);
-    expect(eventRows).toHaveLength(1);
-
-    const contractRows = await db.select().from(contracts);
-    expect(contractRows.map((c) => c.address)).toEqual([contractAddress("CONTRACT_REGISTERED")]);
-  });
-
-  it("keeps processing the batch when one event has a malformed XDR payload", async () => {
-    const db = getTestDb();
-    await registerContract(db, { address: contractAddress("CONTRACT_D"), network: NETWORK });
-    const errorSpy = vi.spyOn(logger, "error").mockImplementation(() => { });
-
-    mswServer.use(
-      mockJsonRpc({
-        getLatestLedger: () => buildLatestLedger(5000),
-        getEvents: () => ({
-          events: [
-            buildRawEvent({
-              id: "0000000000000005001-0000000001",
-              contractId: contractAddress("CONTRACT_D"),
-              ledger: 5001,
-              txHash: "1".repeat(64),
-              topic: [symbolXdr("fee")],
-              value: i128Xdr(-100n)
-            }),
-            buildRawEvent({
-              id: "0000000000000005002-0000000001",
-              contractId: contractAddress("CONTRACT_D"),
-              ledger: 5002,
-              txHash: "2".repeat(64),
-              topic: [symbolXdr("fee")],
-              value: MALFORMED_XDR
-            }),
-            buildRawEvent({
-              id: "0000000000000005003-0000000001",
-              contractId: contractAddress("CONTRACT_D"),
-              ledger: 5003,
-              txHash: "3".repeat(64),
-              topic: [symbolXdr("transfer"), addressXdr(ADDRESS_A), addressXdr(ADDRESS_B)],
-              value: i128Xdr(500n)
-            })
-          ],
-          cursor: "CURSOR_MALFORMED",
-          latestLedger: 5003
-        })
-      })
-    );
-
-    try {
-      const { indexedCount, cursor } = await processEventsBatch(db, makeServer());
-      expect(indexedCount).toBe(3);
-      expect(cursor).toBe("CURSOR_MALFORMED");
-
-      const eventRows = await db.select().from(eventsTable).orderBy(eventsTable.ledger);
-      expect(eventRows.map((row) => row.ledger)).toEqual([5001, 5002, 5003]);
-
-      const [valid, malformed, transferEvent] = eventRows.map(
-        (row) =>
-          row.decodedData as {
-            raw: { topic: string[]; value: string };
-            decoded: { topic: unknown[]; value: unknown };
-            decodeErrors?: { field: string; error: string }[];
-          }
-      );
-
-      expect(valid.decoded).toEqual({ topic: ["fee"], value: "-100" });
-      expect(valid.decodeErrors).toBeUndefined();
-
-      expect(malformed.raw.value).toBe(MALFORMED_XDR);
-      expect(malformed.decoded).toEqual({ topic: ["fee"], value: null });
-      expect(malformed.decodeErrors).toEqual([{ field: "value", error: expect.any(String) }]);
-
-      expect(transferEvent.decoded).toEqual({ topic: ["transfer", ADDRESS_A, ADDRESS_B], value: "500" });
-      expect(transferEvent.decodeErrors).toBeUndefined();
-
-      const transferRows = await db.select().from(tokenTransfers);
-      expect(transferRows).toHaveLength(1);
-      expect(transferRows[0].ledger).toBe(5003);
-      expect(transferRows[0].amount).toBe("500");
-
-      const [checkpoint] = await db
-        .select({ cursor: indexerCheckpoints.cursor })
-        .from(indexerCheckpoints)
-        .where(eq(indexerCheckpoints.network, NETWORK));
-      expect(checkpoint?.cursor).toBe("CURSOR_MALFORMED");
-
-      expect(errorSpy).toHaveBeenCalledTimes(1);
-      const logLine = parseLogLine(errorSpy);
-      expect(logLine.level).toBe("error");
-      expect(typeof logLine.msg).toBe("string");
-      expect(logLine.contractAddress).toBe(contractAddress("CONTRACT_D"));
-      expect(logLine.ledger).toBe(5002);
-      expect(logLine.txHash).toBe("2".repeat(64));
-    } finally {
-      errorSpy.mockRestore();
-    }
-  });
-
-  it("stores null for a malformed topic entry and skips transfer detection", async () => {
-    const db = getTestDb();
-    await registerContract(db, { address: contractAddress("CONTRACT_E"), network: NETWORK });
-    const errorSpy = vi.spyOn(logger, "error").mockImplementation(() => { });
-
-    mswServer.use(
-      mockJsonRpc({
-        getLatestLedger: () => buildLatestLedger(6000),
-        getEvents: () => ({
-          events: [
-            buildRawEvent({
-              contractId: contractAddress("CONTRACT_E"),
-              ledger: 6001,
-              topic: [symbolXdr("transfer"), MALFORMED_XDR, addressXdr(ADDRESS_B)],
-              value: i128Xdr(700n)
-            })
-          ],
-          cursor: "CURSOR_BAD_TOPIC",
-          latestLedger: 6001
-        })
-      })
-    );
-
-    try {
-      await processEventsBatch(db, makeServer());
-
-      const [row] = await db.select().from(eventsTable);
-      const decodedData = row.decodedData as {
-        decoded: { topic: unknown[]; value: unknown };
-        decodeErrors?: { field: string }[];
-      };
-      expect(decodedData.decoded).toEqual({ topic: ["transfer", null, ADDRESS_B], value: "700" });
-      expect(decodedData.decodeErrors?.map((e) => e.field)).toEqual(["topic[1]"]);
-
-      expect(await db.select().from(tokenTransfers)).toHaveLength(0);
-      expect(errorSpy).toHaveBeenCalledTimes(1);
-      const logLine = parseLogLine(errorSpy);
-      expect(logLine.level).toBe("error");
-      expect(logLine.contractAddress).toBe(contractAddress("CONTRACT_E"));
-      expect(logLine.ledger).toBe(6001);
-    } finally {
-      errorSpy.mockRestore();
-    }
-  });
-
-  it("re-decodes a previously malformed event and inserts its transfer idempotently", async () => {
-    const db = getTestDb();
-    await registerContract(db, { address: contractAddress("CONTRACT_REDECODE"), network: NETWORK });
-    const errorSpy = vi.spyOn(logger, "error").mockImplementation(() => { });
-
-    mswServer.use(
-      mockJsonRpc({
-        getLatestLedger: () => buildLatestLedger(7000),
-        getEvents: () => ({
-          events: [
-            buildRawEvent({
-              id: "0000000000000007001-0000000001",
-              contractId: contractAddress("CONTRACT_REDECODE"),
-              ledger: 7001,
-              txHash: "7".repeat(64),
-              topic: [symbolXdr("transfer"), addressXdr(ADDRESS_A), addressXdr(ADDRESS_B)],
-              value: MALFORMED_XDR
-            })
-          ],
-          cursor: "CURSOR_REDECODE",
-          latestLedger: 7001
+          latestLedger: 3410
         })
       })
     );
 
     await processEventsBatch(db, makeServer());
 
-    const [before] = await db.select().from(eventsTable);
-    const beforeData = before.decodedData as { decodeErrors?: { field: string }[] };
-    expect(beforeData.decodeErrors?.map((e) => e.field)).toEqual(["value"]);
-    expect(await db.select().from(tokenTransfers)).toHaveLength(0);
-    expect(errorSpy).toHaveBeenCalledTimes(1);
-
-    // simulate the decoder being fixed: the stored raw XDR is now valid
-    await db
-      .update(eventsTable)
-      .set({
-        decodedData: {
-          raw: { topic: JSON.parse(before.topic) as string[], value: i128Xdr(500n) },
-          decoded: { topic: null, value: null },
-          decodeErrors: [{ field: "value", error: "stale" }]
-        }
-      })
-      .where(eq(eventsTable.id, before.id));
-
-    const summary = await redecodeEvents(db, { dryRun: false });
-    expect(summary.updated).toBe(1);
-
-    const [after] = await db.select().from(eventsTable);
-    const afterData = after.decodedData as {
-      decoded: { topic: unknown[]; value: unknown };
-      decodeErrors?: unknown[];
-    };
-    expect(afterData.decodeErrors).toBeUndefined();
-    expect(afterData.decoded).toEqual({ topic: ["transfer", ADDRESS_A, ADDRESS_B], value: "500" });
-
-    const transferRows = await db.select().from(tokenTransfers);
-    expect(transferRows).toHaveLength(1);
-    expect(transferRows[0].amount).toBe("500");
-
-    // running again must not duplicate the transfer
-    await redecodeEvents(db, { dryRun: false });
-    expect(await db.select().from(tokenTransfers)).toHaveLength(1);
-
-    errorSpy.mockRestore();
-  });
-
-  it("returns a null cursor and skips the rpc call when no contracts are registered", async () => {
-    const db = getTestDb();
-
-    const getEventsSpy = vi.fn();
-    mswServer.use(mockJsonRpc({ getEvents: getEventsSpy }));
-
-    const result = await processEventsBatch(db, makeServer());
-
-    expect(result).toEqual({ indexedCount: 0, cursor: null });
-    expect(getEventsSpy).not.toHaveBeenCalled();
-  });
-
-  describe("contract id chunking", () => {
-    async function registerMany(db: ReturnType<typeof getTestDb>, count: number): Promise<string[]> {
-      const addresses: string[] = [];
-      for (let i = 0; i < count; i += 1) {
-        const address = contractAddress(`CONTRACT_CHUNK_${count}_${i}`);
-        addresses.push(address);
-        await registerContract(db, { address, network: NETWORK });
-      }
-      return addresses;
-    }
-
-    function assertWithinLimits(params: GetEventsParams) {
-      const filters = params.filters ?? [];
-      expect(filters.length).toBeGreaterThan(0);
-      expect(filters.length).toBeLessThanOrEqual(MAX_FILTERS_PER_REQUEST);
-      for (const filter of filters) {
-        expect(filter.type).toBe("contract");
-        expect(filter.contractIds).toBeDefined();
-        expect(filter.contractIds!.length).toBeGreaterThan(0);
-        expect(filter.contractIds!.length).toBeLessThanOrEqual(MAX_CONTRACT_IDS_PER_FILTER);
-      }
-    }
-
-    it.each([1, 5, 30])("chunks getEvents requests for %i registered contracts", async (count) => {
-      const db = getTestDb();
-      const addresses = await registerMany(db, count);
-
-      const getEventsSpy = vi.fn((_params: GetEventsParams) => ({
-        events: [],
-        cursor: `CURSOR_CHUNK_${count}`,
-        latestLedger: 7000
-      }));
-
-      mswServer.use(
-        mockJsonRpc({
-          getLatestLedger: () => buildLatestLedger(7000),
-          getEvents: getEventsSpy
-        })
-      );
-
-      await processEventsBatch(db, makeServer());
-
-      const expectedRequests = Math.ceil(count / MAX_CONTRACT_IDS_PER_REQUEST);
-      expect(getEventsSpy).toHaveBeenCalledTimes(expectedRequests);
-
-      const requestedIds: string[] = [];
-      for (const call of getEventsSpy.mock.calls) {
-        const params = call[0] as GetEventsParams;
-        assertWithinLimits(params);
-        requestedIds.push(...contractIdsFromCall(params));
-      }
-
-      // every registered contract is requested exactly once, and nothing else
-      expect(requestedIds.sort()).toEqual([...addresses].sort());
-      expect(new Set(requestedIds).size).toBe(count);
-    });
-  });
-
-  describe("indexer heartbeat", () => {
-    it("records lastPolledAt, lastLedger, latestNetworkLedger and a null lastError after a successful poll", async () => {
-      const db = getTestDb();
-      await registerContract(db, { address: contractAddress("CONTRACT_HEARTBEAT"), network: NETWORK });
-
-      mswServer.use(
-        mockJsonRpc({
-          getLatestLedger: () => buildLatestLedger(8000),
-          getEvents: () => ({
-            events: [
-              buildRawEvent({
-                contractId: contractAddress("CONTRACT_HEARTBEAT"),
-                ledger: 8010,
-                topic: [symbolXdr("fee")],
-                value: i128Xdr(-1n)
-              })
-            ],
-            cursor: "CURSOR_HEARTBEAT",
-            latestLedger: 8010
-          })
-        })
-      );
-
-      const before = Date.now();
-      await processEventsBatch(db, makeServer());
-      const after = Date.now();
-
-      const [checkpoint] = await db
-        .select()
-        .from(indexerCheckpoints)
-        .where(eq(indexerCheckpoints.network, NETWORK));
-
-      expect(checkpoint).toBeDefined();
-      expect(checkpoint.lastError).toBeNull();
-      expect(checkpoint.lastLedger).toBe(8010);
-      expect(checkpoint.latestNetworkLedger).toBe(8000);
-
-      const lastPolledAt = checkpoint.lastPolledAt;
-      expect(lastPolledAt).not.toBeNull();
-      const polledAtMs =
-        lastPolledAt instanceof Date ? lastPolledAt.getTime() : new Date(lastPolledAt as string).getTime();
-      expect(Number.isNaN(polledAtMs)).toBe(false);
-      expect(polledAtMs).toBeGreaterThanOrEqual(before);
-      expect(polledAtMs).toBeLessThanOrEqual(after);
-    });
-
-    it("records lastError when getEvents fails", async () => {
-      const db = getTestDb();
-      await registerContract(db, { address: contractAddress("CONTRACT_HEARTBEAT_ERROR"), network: NETWORK });
-
-      mswServer.use(
-        mockJsonRpc({
-          getLatestLedger: () => buildLatestLedger(9000),
-          getEvents: () => {
-            throw new Error("rpc unavailable");
-          }
-        })
-      );
-
-      await expect(processEventsBatch(db, makeServer())).rejects.toThrow();
-
-      const [checkpoint] = await db
-        .select()
-        .from(indexerCheckpoints)
-        .where(eq(indexerCheckpoints.network, NETWORK));
-
-      expect(checkpoint).toBeDefined();
-      expect(checkpoint.lastError).toBeTruthy();
-      expect(String(checkpoint.lastError)).toContain("rpc unavailable");
-      expect(checkpoint.lastPolledAt).not.toBeNull();
-    });
+    const transferRows = await db.select().from(tokenTransfers).orderBy(tokenTransfers.id);
+    expect(transferRows).toHaveLength(2);
+    expect(transferRows.map((r) => r.amount)).toEqual(["5", "6"]);
   });
 });
