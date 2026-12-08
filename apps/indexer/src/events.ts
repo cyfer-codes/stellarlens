@@ -33,6 +33,10 @@ async function getStoredCursor(db: Database): Promise<string | undefined> {
 export const MAX_FILTERS_PER_REQUEST = 5;
 export const MAX_CONTRACT_IDS_PER_FILTER = 100;
 
+// Upper bound on consecutive full pages drained in a single cycle, so a long
+// backlog cannot starve other work (heartbeats, endpoint probing, shutdown).
+export const MAX_PAGES_PER_CYCLE = 20;
+
 export interface ContractFilterChunk {
   filters: { type: "contract"; contractIds: string[] }[];
 }
@@ -189,6 +193,8 @@ export async function upsertDetectedTransfer(
 export interface ProcessEventsBatchResult {
   indexedCount: number;
   cursor: string | null;
+  /** True when the last page fetched was partial, i.e. the indexer is caught up. */
+  caughtUp: boolean;
 }
 
 export async function processEventsBatch(
@@ -205,6 +211,7 @@ export async function processEventsBatch(
   if (registeredContracts.size === 0) {
     endCycle();
     return { indexedCount: 0, cursor: null };
+    return { indexedCount: 0, cursor: null, caughtUp: true };
   }
 
   const cursor = await getStoredCursor(db);
@@ -267,6 +274,101 @@ export async function processEventsBatch(
     onRetry: () => rpcRetriesTotal.inc({ method: "getEvents" })
   });
 
+  let startLedger: number | undefined = undefined;
+  if (!cursor) {
+    startLedger = (await withRetry("getLatestLedger", () => server._getLatestLedger())).sequence;
+  }
+
+  let currentCursor: string | undefined = cursor;
+  let indexedCount = 0;
+  let pagesFetched = 0;
+  let lastLatestLedger = 0;
+  let lastEventLedger = 0;
+  let caughtUp = true;
+  let lastPageCursor: string | null = null;
+
+  // Drain full pages back-to-back, up to MAX_PAGES_PER_CYCLE, so catch-up
+  // after downtime is not gated on POLL_INTERVAL_MS between every page.
+  for (let page = 0; page < MAX_PAGES_PER_CYCLE; page++) {
+    const pageResponses: Awaited<ReturnType<rpc.Server["_getEvents"]>>[] = [];
+    try {
+      for (const chunk of chunks) {
+        const request = currentCursor
+          ? { filters: chunk.filters, cursor: currentCursor, limit: EVENTS_BATCH_LIMIT }
+          : { filters: chunk.filters, startLedger: startLedger!, limit: EVENTS_BATCH_LIMIT };
+        pageResponses.push(await withRetry("getEvents", () => server._getEvents(request)));
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      await recordHeartbeat(db, {
+        lastPolledAt: new Date(),
+        lastLedger: 0,
+        latestNetworkLedger: 0,
+        lastError: message
+      });
+      throw error;
+    }
+
+    const response = {
+      events: pageResponses.flatMap((r) => r.events),
+      cursor: pageResponses.length > 0 ? pageResponses[pageResponses.length - 1].cursor : currentCursor ?? "",
+      latestLedger: pageResponses.reduce((max, r) => Math.max(max, r.latestLedger), 0)
+    };
+
+    pagesFetched += 1;
+    lastLatestLedger = response.latestLedger;
+    const pageHighest = response.events.reduce((max, e) => Math.max(max, e.ledger), 0);
+    if (pageHighest > lastEventLedger) lastEventLedger = pageHighest;
+
+    const pageIndexed = await indexEventsPage(db, response, registeredContracts);
+    indexedCount += pageIndexed;
+    lastPageCursor = response.cursor;
+
+    await recordHeartbeat(db, {
+      lastPolledAt: new Date(),
+      lastLedger: lastEventLedger > 0 ? lastEventLedger : response.latestLedger,
+      latestNetworkLedger: response.latestLedger,
+      lastError: null
+    });
+
+    // A page is "full" when any chunk returned the requested limit; a partial
+    // page means we've reached the head and can sleep before polling again.
+    const fullPage = pageResponses.some((r) => r.events.length >= EVENTS_BATCH_LIMIT);
+    caughtUp = !fullPage;
+    if (!fullPage || !response.cursor || response.cursor === currentCursor) {
+      break;
+    }
+    currentCursor = response.cursor;
+    startLedger = undefined;
+  }
+
+  // If we hit the per-cycle cap while pages were still full, we are not caught
+  // up; the caller should poll again without sleeping.
+  if (pagesFetched >= MAX_PAGES_PER_CYCLE) {
+    caughtUp = false;
+  }
+
+  eventsIndexedTotal.inc(indexedCount);
+  indexerLagLedgers.set(Math.max(0, lastLatestLedger - lastEventLedger));
+  endCycle();
+
+  return { indexedCount, cursor: lastPageCursor, caughtUp };
+}
+
+/**
+ * Persist one page of events, transfers, and the checkpoint cursor in a single
+ * transaction, then deliver webhooks. Returns the number of registered-contract
+ * events indexed from the page.
+ */
+async function indexEventsPage(
+  db: Database,
+  response: {
+    events: RawEvent[];
+    cursor: string;
+    latestLedger: number;
+  },
+  registeredContracts: Map<string, number>
+): Promise<number> {
   let indexedCount = 0;
   const webhookPayloads: WebhookEventPayload[] = [];
 
@@ -366,4 +468,5 @@ export async function processEventsBatch(
   endCycle();
 
   return { indexedCount, cursor: response.cursor };
+  return indexedCount;
 }

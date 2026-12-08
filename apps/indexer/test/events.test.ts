@@ -347,6 +347,7 @@ describe("processEventsBatch", () => {
   });
 
   it("keeps every transfer when one transaction emits several from the same token", async () => {
+  it("keeps every transfer when one transaction", async () => {
     const db = getTestDb();
     await registerContract(db, { address: contractAddress("CONTRACT_MULTI_TRANSFER"), network: NETWORK });
 
@@ -374,6 +375,28 @@ describe("processEventsBatch", () => {
           ],
           cursor: "CURSOR_MULTI_TRANSFER",
           latestLedger: 3210
+        getLatestLedger: () => buildLatestLedger(3400),
+        getEvents: () => ({
+          events: [
+            buildRawEvent({
+              id: "0000000000000003410-0000000001",
+              contractId: contractAddress("CONTRACT_MULTI_TRANSFER"),
+              ledger: 3410,
+              txHash: "e".repeat(64),
+              topic: [symbolXdr("transfer"), addressXdr(ADDRESS_A), addressXdr(ADDRESS_B)],
+              value: i128Xdr(5n)
+            }),
+            buildRawEvent({
+              id: "0000000000000003410-0000000002",
+              contractId: contractAddress("CONTRACT_MULTI_TRANSFER"),
+              ledger: 3410,
+              txHash: "e".repeat(64),
+              topic: [symbolXdr("transfer"), addressXdr(ADDRESS_B), addressXdr(ADDRESS_A)],
+              value: i128Xdr(6n)
+            })
+          ],
+          cursor: "CURSOR_MULTI_TRANSFER",
+          latestLedger: 3410
         })
       })
     );
@@ -758,5 +781,9 @@ describe("processEventsBatch", () => {
       expect(String(checkpoint.lastError)).toContain("rpc unavailable");
       expect(checkpoint.lastPolledAt).not.toBeNull();
     });
+
+    const transferRows = await db.select().from(tokenTransfers).orderBy(tokenTransfers.id);
+    expect(transferRows).toHaveLength(2);
+    expect(transferRows.map((r) => r.amount)).toEqual(["5", "6"]);
   });
 });
