@@ -30,6 +30,7 @@ export {
 } from "./tokens.js";
 export type {
   ApiError,
+  ApiErrorBody,
   HealthStatus,
   Contract,
   ListContractsParams,
