@@ -20,6 +20,9 @@ export const webhooks = pgTable(
     eventTypes: text("event_types").array(),
     filter: jsonb("filter").$type<WebhookFilter>(),
     active: boolean("active").default(true).notNull(),
+    consecutiveFailures: integer("consecutive_failures").default(0).notNull(),
+    pausedReason: text("paused_reason"),
+    pausedAt: timestamp("paused_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull()
   },
   (table) => [index("webhooks_contract_id_idx").on(table.contractId)]

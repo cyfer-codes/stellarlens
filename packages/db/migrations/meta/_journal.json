@@ -119,6 +119,13 @@
       "when": 1795400000000,
       "tag": "0016_audit_log",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1796830000000,
+      "tag": "0017_webhook_auto_pause",
+      "breakpoints": true
     }
   ]
 }

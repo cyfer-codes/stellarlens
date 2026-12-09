@@ -51,7 +51,7 @@ export class WebhooksService {
     await this.contractsService.findOne(contractId);
 
     return this.db
-      .select({ id: webhooks.id, url: webhooks.url, eventTypes: webhooks.eventTypes, filter: webhooks.filter, createdAt: webhooks.createdAt })
+      .select({ id: webhooks.id, url: webhooks.url, eventTypes: webhooks.eventTypes, filter: webhooks.filter, active: webhooks.active, consecutiveFailures: webhooks.consecutiveFailures, pausedReason: webhooks.pausedReason, pausedAt: webhooks.pausedAt, createdAt: webhooks.createdAt })
       .from(webhooks)
       .where(eq(webhooks.contractId, contractId));
   }
@@ -61,7 +61,7 @@ export class WebhooksService {
     await this.contractsService.findOne(contractId);
 
     const [webhook] = await this.db
-      .select({ id: webhooks.id, url: webhooks.url, eventTypes: webhooks.eventTypes, createdAt: webhooks.createdAt })
+      .select({ id: webhooks.id, url: webhooks.url, eventTypes: webhooks.eventTypes, active: webhooks.active, consecutiveFailures: webhooks.consecutiveFailures, pausedReason: webhooks.pausedReason, pausedAt: webhooks.pausedAt, createdAt: webhooks.createdAt })
       .from(webhooks)
       .where(and(eq(webhooks.id, id), eq(webhooks.contractId, contractId)));
 
@@ -94,6 +94,10 @@ export class WebhooksService {
           url: webhooks.url,
           eventTypes: webhooks.eventTypes,
           filter: webhooks.filter,
+          active: webhooks.active,
+          consecutiveFailures: webhooks.consecutiveFailures,
+          pausedReason: webhooks.pausedReason,
+          pausedAt: webhooks.pausedAt,
           createdAt: webhooks.createdAt
         })
         .from(webhooks)
@@ -124,6 +128,10 @@ export class WebhooksService {
         url: webhooks.url,
         eventTypes: webhooks.eventTypes,
         filter: webhooks.filter,
+        active: webhooks.active,
+        consecutiveFailures: webhooks.consecutiveFailures,
+        pausedReason: webhooks.pausedReason,
+        pausedAt: webhooks.pausedAt,
         createdAt: webhooks.createdAt
       });
 

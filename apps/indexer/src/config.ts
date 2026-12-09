@@ -128,6 +128,8 @@ export const WEBHOOK_RETRY_BASE_DELAY_MS = positiveIntegerEnv("WEBHOOK_RETRY_BAS
 export const WEBHOOK_RETRY_MAX_DELAY_MS = positiveIntegerEnv("WEBHOOK_RETRY_MAX_DELAY_MS", 5000);
 /** Per-attempt timeout for a webhook POST; the request is aborted once it elapses. */
 export const WEBHOOK_TIMEOUT_MS = positiveIntegerEnv("WEBHOOK_TIMEOUT_MS", 5000);
+/** Consecutive failed deliveries before a webhook is automatically paused (`0` disables auto-pause). */
+export const WEBHOOK_AUTO_PAUSE_THRESHOLD = nonNegativeIntegerEnv("WEBHOOK_AUTO_PAUSE_THRESHOLD", 10);
 
 /**
  * Retention windows in days. `0` disables pruning for that table.
