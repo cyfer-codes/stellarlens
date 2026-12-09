@@ -319,7 +319,10 @@ export async function registerContract(
     .onConflictDoNothing({ target: contracts.address })
     .returning();
 
-  if (row) return row;
+  if (row) {
+    invalidateRegisteredContractsCache(registration.network);
+    return row;
+  }
 
   const [existing] = await db.select({ id: contracts.id }).from(contracts).where(eq(contracts.address, registration.address));
   if (existing) throw new ContractAlreadyRegisteredError(existing.id);
@@ -333,6 +336,86 @@ export async function loadRegisteredContracts(db: Database, network: string): Pr
     .from(contracts)
     .where(eq(contracts.network, network));
   return new Map(rows.map((row) => [row.address, row.id]));
+}
+
+
+/**
+ * Default TTL (in milliseconds) for the registered-contracts cache.
+ * A newly registered contract inserted outside this process becomes indexable
+ * within at most this interval; registrations via `registerContract` invalidate
+ * the cache immediately.
+ */
+export const DEFAULT_CONTRACT_CACHE_TTL_MS = 30_000;
+
+export interface RegisteredContractsCacheOptions {
+  ttlMs?: number;
+  now?: () => number;
+  loader?: (db: Database, network: string) => Promise<Map<string, number>>;
+}
+
+export interface RegisteredContractsCache {
+  get(): Promise<Map<string, number>>;
+  invalidate(): void;
+}
+
+/**
+ * Creates a TTL-bounded cache around `loadRegisteredContracts` so the indexer
+ * does not query Postgres on every poll cycle.
+ */
+export function createRegisteredContractsCache(
+  db: Database,
+  network: string,
+  options: RegisteredContractsCacheOptions = {}
+): RegisteredContractsCache {
+  const ttlMs = options.ttlMs ?? DEFAULT_CONTRACT_CACHE_TTL_MS;
+  const now = options.now ?? Date.now;
+  const loader = options.loader ?? loadRegisteredContracts;
+
+  let cached: Map<string, number> | null = null;
+  let expiresAt = 0;
+
+  return {
+    async get(): Promise<Map<string, number>> {
+      const current = now();
+      if (cached !== null && current < expiresAt) {
+        return cached;
+      }
+      const fresh = await loader(db, network);
+      cached = fresh;
+      expiresAt = current + ttlMs;
+      return fresh;
+    },
+    invalidate(): void {
+      cached = null;
+      expiresAt = 0;
+    },
+  };
+}
+
+const defaultCaches = new Map<string, { db: Database; cache: RegisteredContractsCache }>();
+
+export async function getCachedRegisteredContracts(
+  db: Database,
+  network: string,
+  ttlMs: number = DEFAULT_CONTRACT_CACHE_TTL_MS
+): Promise<Map<string, number>> {
+  const existing = defaultCaches.get(network);
+  if (existing && existing.db === db) {
+    return existing.cache.get();
+  }
+  const cache = createRegisteredContractsCache(db, network, { ttlMs });
+  defaultCaches.set(network, { db, cache });
+  return cache.get();
+}
+
+export function invalidateRegisteredContractsCache(network?: string): void {
+  if (network === undefined) {
+    for (const entry of defaultCaches.values()) {
+      entry.cache.invalidate();
+    }
+    return;
+  }
+  defaultCaches.get(network)?.cache.invalidate();
 }
 
 export { Address, nativeToScVal };

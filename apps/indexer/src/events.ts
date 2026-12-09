@@ -8,7 +8,7 @@ import {
 } from "@stellarlens/db";
 import { EVENTS_BATCH_LIMIT, STELLAR_NETWORK } from "./config.js";
 import { tryDecodeScVal } from "@stellarlens/decode";
-import { loadRegisteredContracts } from "./registry.js";
+import { getCachedRegisteredContracts } from "./registry.js";
 import { detectTokenMovement } from "./transfers.js";
 import { withRetry } from "./retry.js";
 import { deliverWebhooksForEvent, type WebhookEventPayload } from "./webhooks.js";
@@ -207,7 +207,7 @@ export async function processEventsBatch(
     pollDurationSeconds.observe(elapsedSeconds);
   };
 
-  const registeredContracts = await loadRegisteredContracts(db, STELLAR_NETWORK);
+  const registeredContracts = await getCachedRegisteredContracts(db, STELLAR_NETWORK);
   if (registeredContracts.size === 0) {
     endCycle();
     return { indexedCount: 0, cursor: null };
