@@ -248,9 +248,11 @@ describe("webhook delivery", () => {
 
     let receivedBody = "";
     let receivedSignature = "";
+    let receivedTimestamp = "";
     const webhookSpy = vi.fn(async ({ request }: { request: Request }) => {
       receivedBody = await request.text();
       receivedSignature = request.headers.get("x-webhook-signature") ?? "";
+      receivedTimestamp = request.headers.get("x-webhook-timestamp") ?? "";
       return HttpResponse.json({ ok: true });
     });
 
@@ -278,7 +280,10 @@ describe("webhook delivery", () => {
     await processEventsBatch(db, makeServer());
 
     expect(webhookSpy).toHaveBeenCalledTimes(1);
-    const expectedSignature = createHmac("sha256", secret).update(receivedBody).digest("hex");
+    expect(receivedTimestamp).toMatch(/^\d{10,}$/);
+    const expectedSignature = createHmac("sha256", secret)
+      .update(`${receivedTimestamp}.${receivedBody}`)
+      .digest("hex");
     expect(receivedSignature).toBe(`sha256=${expectedSignature}`);
 
     const payload = JSON.parse(receivedBody) as {

@@ -128,6 +128,12 @@ export const WEBHOOK_RETRY_BASE_DELAY_MS = positiveIntegerEnv("WEBHOOK_RETRY_BAS
 export const WEBHOOK_RETRY_MAX_DELAY_MS = positiveIntegerEnv("WEBHOOK_RETRY_MAX_DELAY_MS", 5000);
 /** Per-attempt timeout for a webhook POST; the request is aborted once it elapses. */
 export const WEBHOOK_TIMEOUT_MS = positiveIntegerEnv("WEBHOOK_TIMEOUT_MS", 5000);
+/**
+ * When `true`, sends legacy body-only `X-Webhook-Signature: sha256=<hex>` without
+ * `X-Webhook-Timestamp`. Kept for one release for backwards compatibility; defaults to `false`
+ * (timestamped signatures with replay protection).
+ */
+export const WEBHOOK_LEGACY_SIGNATURE = process.env.WEBHOOK_LEGACY_SIGNATURE === "true";
 
 /**
  * Retention windows in days. `0` disables pruning for that table.
