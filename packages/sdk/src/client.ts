@@ -14,6 +14,7 @@ import type {
   ListTransfersParams,
   Page,
   RegisterContractInput,
+  UpdateContractInput,
   RequestOptions,
   TransferRecord,
   WatchEventsOptions,
@@ -310,7 +311,7 @@ export class StellarLensClient {
     return this.request<HealthStatus>("/health");
   }
 
-  /** Registers a new contract, or updates the name/network of one already registered at that address. */
+  /**
    * Walks a cursor-paginated endpoint, yielding each record in order and fetching the next page only once the
    * current one is consumed. Stops when `nextCursor` is `null`/absent, or when the api hands back the cursor it was
    * just given (which would otherwise refetch the same page forever).
@@ -332,12 +333,6 @@ export class StellarLensClient {
   }
 
   /** Registers a new contract. Throws StellarLensApiError (409) with existingId when the address is already registered; use PATCH to update it. */
-  registerContract(input: RegisterContractInput): Promise<Contract> {
-    return this.request<Contract>("/contracts", {
-      method: "POST",
-      body: JSON.stringify(input)
-    });
-  /** Registers a new contract, or updates the name/network of one already registered at that address. */
   registerContract(input: RegisterContractInput, options?: RequestOptions): Promise<Contract> {
     return this.request<Contract>(
       "/contracts",
@@ -380,6 +375,18 @@ export class StellarLensClient {
    */
   listAllContracts(params?: ListContractsParams, options?: RequestOptions): AsyncGenerator<Contract, void, undefined> {
     return this.paginate(params?.cursor, (cursor) => this.listContracts({ ...params, cursor }, options));
+  }
+
+  /** Updates mutable metadata (such as `name`) of an existing registered contract via `PATCH /contracts/:id`. */
+  updateContract(id: number, input: UpdateContractInput, options?: RequestOptions): Promise<Contract> {
+    return this.request<Contract>(
+      `/contracts/${id}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(input)
+      },
+      options
+    );
   }
 
   getContract(id: number, options?: RequestOptions): Promise<Contract> {
