@@ -6,13 +6,25 @@ import type { Contract } from "@/lib/api";
 import { CopyButton } from "@/components/ui/CopyButton";
 import { loadContracts } from "@/app/(dashboard)/contracts/actions";
 
-type SortKey = "address" | "name" | "network";
+type SortKey = "address" | "name" | "network" | "lastIndexedAt";
 
 const COLUMNS: { key: SortKey; label: string }[] = [
   { key: "address", label: "Address" },
   { key: "name", label: "Name" },
-  { key: "network", label: "Network" }
+  { key: "network", label: "Network" },
+  { key: "lastIndexedAt", label: "Last indexed" }
 ];
+
+export function formatLastIndexedAt(timestamp?: string | null): string {
+  if (!timestamp) {
+    return "never";
+  }
+  const parsed = new Date(timestamp);
+  if (Number.isNaN(parsed.getTime())) {
+    return "never";
+  }
+  return parsed.toLocaleString();
+}
 
 const DEBOUNCE_MS = 300;
 
@@ -178,6 +190,9 @@ export function ContractsTable({ initialContracts, initialNextCursor }: Contract
                 </td>
                 <td className="py-2">{contract.name ?? "—"}</td>
                 <td className="py-2">{contract.network}</td>
+                <td className="whitespace-nowrap py-2 text-gray-500 dark:text-gray-400">
+                  {formatLastIndexedAt(contract.lastIndexedAt)}
+                </td>
               </tr>
             ))}
           </tbody>

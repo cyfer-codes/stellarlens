@@ -3,15 +3,33 @@ import { AddContractForm } from "@/components/AddContractForm";
 import { ContractsTable } from "@/components/ContractsTable";
 import { ContractsOnboarding } from "@/components/ContractsOnboarding";
 import { EmptyState } from "@/components/ui/EmptyState";
-import { listContracts } from "@/lib/api";
+import { listContracts, listEvents, type Contract } from "@/lib/api";
 import { getSession } from "@/lib/session-server";
 
 export const metadata: Metadata = {
   title: "Contracts"
 };
 
+async function attachLastIndexedAt(contracts: Contract[]): Promise<Contract[]> {
+  return Promise.all(
+    contracts.map(async (contract) => {
+      if (contract.lastIndexedAt !== undefined) {
+        return contract;
+      }
+      try {
+        const events = await listEvents(contract.id, { limit: 1 });
+        const latest = events.data[0]?.createdAt ?? null;
+        return { ...contract, lastIndexedAt: latest };
+      } catch {
+        return { ...contract, lastIndexedAt: null };
+      }
+    })
+  );
+}
+
 export default async function ContractsPage() {
   const [page, session] = await Promise.all([listContracts(), getSession()]);
+  const contracts = await attachLastIndexedAt(page.data);
   const authenticated = Boolean(session);
 
   return (
@@ -30,7 +48,7 @@ export default async function ContractsPage() {
       ) : (
         <>
           <ContractsTable
-            initialContracts={page.data}
+            initialContracts={contracts}
             initialNextCursor={page.nextCursor}
           />
 
