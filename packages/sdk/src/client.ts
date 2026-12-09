@@ -134,6 +134,10 @@ export interface StellarLensClientOptions {
    * Not called when `fetch` itself rejects (e.g. a network error).
    */
   onResponse?: (info: StellarLensResponseInfo) => void | Promise<void>;
+  /** Maximum number of retries for transient network errors and 5xx responses. Defaults to 2. */
+  maxRetries?: number;
+  /** Base delay in ms for exponential backoff between retries. Defaults to 100. */
+  retryBaseDelayMs?: number;
 }
 
 function buildQuery(params?: object): string {
@@ -177,6 +181,8 @@ export class StellarLensClient {
   private readonly onRequest: StellarLensClientOptions["onRequest"];
   private readonly onResponse: StellarLensClientOptions["onResponse"];
   private readonly timeoutMs: number;
+  private readonly maxRetries: number;
+  private readonly retryBaseDelayMs: number;
 
   constructor(options: StellarLensClientOptions) {
     const rawBaseUrl = options.baseUrl;
@@ -197,6 +203,8 @@ export class StellarLensClient {
     this.onResponse = options.onResponse;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     assertValidTimeout(this.timeoutMs);
+    this.maxRetries = options.maxRetries ?? 2;
+    this.retryBaseDelayMs = options.retryBaseDelayMs ?? 100;
   }
 
   /**
@@ -209,6 +217,31 @@ export class StellarLensClient {
     }
     // A pre-aborted signal sends nothing and runs no hooks.
     options?.signal?.throwIfAborted();
+
+    let attempt = 0;
+    while (true) {
+      try {
+        return await this.requestOnce<T>(path, init, options);
+      } catch (err) {
+        const isRetryableApiError = err instanceof StellarLensApiError && err.status >= 500;
+        const isNonRetryableError =
+          err instanceof StellarLensApiError ||
+          err instanceof StellarLensTimeoutError ||
+          err instanceof StellarLensHookError ||
+          (options?.signal?.aborted ?? false);
+        const shouldRetry = isRetryableApiError || !isNonRetryableError;
+
+        if (!shouldRetry || attempt >= this.maxRetries) {
+          throw err;
+        }
+        const delayMs = this.retryBaseDelayMs * Math.pow(2, attempt);
+        attempt += 1;
+        await sleep(delayMs, options?.signal);
+      }
+    }
+  }
+
+  private async requestOnce<T>(path: string, init?: RequestInit, options?: RequestOptions): Promise<T> {
 
     let requestInit: StellarLensRequestInit = {
       ...init,
@@ -310,7 +343,7 @@ export class StellarLensClient {
     return this.request<HealthStatus>("/health");
   }
 
-  /** Registers a new contract, or updates the name/network of one already registered at that address. */
+  /**
    * Walks a cursor-paginated endpoint, yielding each record in order and fetching the next page only once the
    * current one is consumed. Stops when `nextCursor` is `null`/absent, or when the api hands back the cursor it was
    * just given (which would otherwise refetch the same page forever).
@@ -332,12 +365,6 @@ export class StellarLensClient {
   }
 
   /** Registers a new contract. Throws StellarLensApiError (409) with existingId when the address is already registered; use PATCH to update it. */
-  registerContract(input: RegisterContractInput): Promise<Contract> {
-    return this.request<Contract>("/contracts", {
-      method: "POST",
-      body: JSON.stringify(input)
-    });
-  /** Registers a new contract, or updates the name/network of one already registered at that address. */
   registerContract(input: RegisterContractInput, options?: RequestOptions): Promise<Contract> {
     return this.request<Contract>(
       "/contracts",
