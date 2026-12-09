@@ -83,6 +83,7 @@ requests, so they need a `full`-scope key; a `read`-scope key gets `403`.
 ```http
 POST /your/webhook/path HTTP/1.1
 Content-Type: application/json
+X-Webhook-Timestamp: 1700000000
 X-Webhook-Signature: sha256=<64 lowercase hex characters>
 X-Webhook-Id: wh_<webhookId>_evt_<eventId>
 X-Webhook-Event: transfer
@@ -102,45 +103,101 @@ X-Webhook-Attempt: 1
 
 | Header | Meaning |
 |---|---|
+| `X-Webhook-Timestamp` | Unix timestamp (seconds) when the delivery attempt was signed — **use with `X-Webhook-Signature` to reject replays** |
+| `X-Webhook-Signature` | `sha256=<hex>` HMAC-SHA256 over `"<timestamp>.<body>"` (or `<body>` when `WEBHOOK_LEGACY_SIGNATURE=true`) |
 | `X-Webhook-Id` | Delivery id for this webhook/event pair; identical on every retry — **use it to deduplicate** |
 | `X-Webhook-Event` | `topic[0]` when it is a string, otherwise `unknown` |
 | `X-Webhook-Attempt` | `1` for the first attempt, incremented on each retry |
 
-There is no timestamp header, and the body has no envelope or version
-field. The raw XDR isn't included; fetch it from `GET /contracts/:contractId/events` if you need it.
+The body has no envelope or version field. The raw XDR isn't included; fetch it from `GET /contracts/:contractId/events` if you need it.
 
 Respond with any `2xx` status within **5 seconds**. The response body is ignored. Any other status, a
 timeout, or a connection error counts as a failed attempt.
 
 ## Verifying signatures
 
-`X-Webhook-Signature` is `sha256=` followed by the lowercase hex HMAC-SHA256 of the **raw request body
-bytes**, keyed with the webhook's `secret` (used as a UTF-8 string, not hex-decoded). Compute it over
-the bytes you received, before any JSON parsing or re-serialisation, and compare in constant time.
+Every delivery includes `X-Webhook-Timestamp` (unix seconds) and `X-Webhook-Signature`.
+`X-Webhook-Signature` is `sha256=` followed by the lowercase hex HMAC-SHA256 of
+`"<timestamp>.<rawBody>"` (the ASCII timestamp, a literal `.`, and the exact **raw request body
+bytes**), keyed with the webhook's `secret` (used as a UTF-8 string, not hex-decoded).
+
+To prevent replay attacks:
+1. Parse `X-Webhook-Timestamp` as an integer unix timestamp in seconds and reject requests whose
+   timestamp differs from your current clock by more than the tolerance window. The **recommended
+   tolerance window is 5 minutes (300 seconds)**.
+2. Recompute `HMAC-SHA256(secret, "<timestamp>.<rawBody>")` over the raw bytes you received (before
+   any JSON parsing or re-serialisation) and compare in constant time.
+
+If you use TypeScript/JavaScript, `@stellarlens/sdk` exports `verifyWebhookSignature` (which
+defaults to `DEFAULT_WEBHOOK_TOLERANCE_SECONDS = 300`):
+
+```ts
+import {
+  verifyWebhookSignature,
+  WEBHOOK_SIGNATURE_HEADER,
+  WEBHOOK_TIMESTAMP_HEADER,
+} from "@stellarlens/sdk";
+
+const valid = await verifyWebhookSignature({
+  body: rawBody,
+  signatureHeader: req.headers[WEBHOOK_SIGNATURE_HEADER],
+  timestampHeader: req.headers[WEBHOOK_TIMESTAMP_HEADER],
+  secret,
+  toleranceSeconds: 300,
+});
+```
+
+Or verify manually in Node.js or Python:
 
 ```ts
 import { createHmac, timingSafeEqual } from "node:crypto";
 
-export function verifySignature(rawBody: Buffer, header: string | undefined, secret: string): boolean {
-  if (typeof header !== "string" || !header.startsWith("sha256=")) return false;
-  const expected = Buffer.from(createHmac("sha256", secret).update(rawBody).digest("hex"), "utf8");
-  const received = Buffer.from(header.slice("sha256=".length), "utf8");
+export function verifySignature(
+  rawBody: Buffer,
+  signatureHeader: string | undefined,
+  timestampHeader: string | undefined,
+  secret: string,
+  toleranceSeconds = 300
+): boolean {
+  if (typeof signatureHeader !== "string" || !signatureHeader.startsWith("sha256=")) return false;
+  if (typeof timestampHeader !== "string" || !/^\d{1,15}$/.test(timestampHeader)) return false;
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  if (Math.abs(nowSeconds - Number(timestampHeader)) > toleranceSeconds) return false;
+
+  const signed = Buffer.concat([Buffer.from(`${timestampHeader}.`, "utf8"), rawBody]);
+  const expected = Buffer.from(createHmac("sha256", secret).update(signed).digest("hex"), "utf8");
+  const received = Buffer.from(signatureHeader.slice("sha256=".length), "utf8");
   return expected.length === received.length && timingSafeEqual(expected, received);
 }
 ```
 
 ```python
-import hashlib, hmac
+import hashlib, hmac, time
 
-def verify_signature(raw_body: bytes, header: str | None, secret: str) -> bool:
-    if not header or not header.startswith("sha256="):
+def verify_signature(
+    raw_body: bytes,
+    signature_header: str | None,
+    timestamp_header: str | None,
+    secret: str,
+    tolerance_seconds: int = 300,
+) -> bool:
+    if not signature_header or not signature_header.startswith("sha256="):
         return False
-    expected = hmac.new(secret.encode(), raw_body, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(expected, header[len("sha256="):])
+    if not timestamp_header or not timestamp_header.isdigit():
+        return False
+    if abs(int(time.time()) - int(timestamp_header)) > tolerance_seconds:
+        return False
+
+    signed = f"{timestamp_header}.".encode() + raw_body
+    expected = hmac.new(secret.encode(), signed, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, signature_header[len("sha256="):])
 ```
 
-The signature covers only the body. It contains no timestamp, so it does not by itself prevent
-replay; deduplicating on `eventId` makes a replayed request harmless.
+**Backwards compatibility (legacy mode):** During migration, operators can set
+`WEBHOOK_LEGACY_SIGNATURE=true` on the indexer to keep sending legacy body-only
+`X-Webhook-Signature: sha256=HMAC_SHA256(secret, rawBody)` headers without `X-Webhook-Timestamp`.
+This flag is temporary and will be removed after one release; deduplicating on `eventId` /
+`X-Webhook-Id` remains recommended alongside timestamp verification.
 
 ## Delivery semantics
 
