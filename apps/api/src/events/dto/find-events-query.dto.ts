@@ -1,36 +1,13 @@
 import { ApiPropertyOptional } from "@nestjs/swagger";
-import { Transform, Type } from "class-transformer";
-import { IsIn, IsInt, IsISO8601, IsOptional, IsString, Max, Min, Validate } from "class-validator";
+import { Transform } from "class-transformer";
+import { IsIn, IsISO8601, IsOptional, IsString, Validate } from "class-validator";
+import { PaginationQueryDto } from "../../common/dto/pagination-query.dto";
 import { DateRangeOrderConstraint } from "../../common/validators/date-range.validator";
 
 export const EVENT_ORDERS = ["asc", "desc"] as const;
 export type EventOrder = (typeof EVENT_ORDERS)[number];
 
-export class FindEventsQueryDto {
-  @ApiPropertyOptional({
-    description: "Opaque pagination cursor returned by a previous request.",
-    minimum: 1,
-    example: 1,
-  })
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(1)
-  cursor?: number;
-
-  @ApiPropertyOptional({
-    description: "Maximum number of events to return.",
-    minimum: 1,
-    maximum: 100,
-    default: 20,
-    example: 20,
-  })
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(1)
-  @Max(100)
-  limit: number = 20;
+export class FindEventsQueryDto extends PaginationQueryDto {
 
   /**
    * `asc` (default) pages oldest-first and `cursor` returns events with a larger id; `desc` pages

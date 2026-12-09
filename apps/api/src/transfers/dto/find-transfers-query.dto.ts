@@ -1,18 +1,15 @@
 import { ApiPropertyOptional } from "@nestjs/swagger";
-import { Type } from "class-transformer";
 import {
   IsIn,
-  IsInt,
   IsOptional,
   IsString,
   Matches,
-  Max,
-  Min,
   Validate,
   ValidationArguments,
   ValidatorConstraint,
   ValidatorConstraintInterface,
 } from "class-validator";
+import { PaginationQueryDto } from "../../common/dto/pagination-query.dto";
 
 const INTEGER_DECIMAL_STRING = /^-?\d+$/;
 
@@ -35,31 +32,7 @@ class MinAmountNotGreaterThanMaxAmountConstraint implements ValidatorConstraintI
   }
 }
 
-export class FindTransfersQueryDto {
-  @ApiPropertyOptional({
-    description: "Pagination cursor (transfer id) to fetch results after",
-    example: 1,
-    minimum: 1,
-  })
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(1)
-  cursor?: number;
-
-  @ApiPropertyOptional({
-    description: "Maximum number of transfers to return",
-    example: 20,
-    default: 20,
-    minimum: 1,
-    maximum: 100,
-  })
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(1)
-  @Max(100)
-  limit: number = 20;
+export class FindTransfersQueryDto extends PaginationQueryDto {
 
   @ApiPropertyOptional({
     description:
@@ -116,23 +89,10 @@ export class FindTransfersQueryDto {
 
 export type AccountTransfersDirection = "in" | "out" | "both";
 
-export class AccountTransfersQueryDto {
+export class AccountTransfersQueryDto extends PaginationQueryDto {
   @IsOptional()
   @IsIn(["in", "out", "both"])
   direction: AccountTransfersDirection = "both";
-
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(1)
-  cursor?: number;
-
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(1)
-  @Max(100)
-  limit: number = 20;
 
   @IsOptional()
   @IsIn(["asc", "desc"])
