@@ -306,11 +306,18 @@ export class StellarLensClient {
    * Calls `GET /health` and resolves once the api answers — the quickest check that `baseUrl` points at a live
    * stellarlens api. Rejects with a {@link StellarLensApiError} on a non-2xx response.
    */
+  /**
+   * @example
+   * ```ts
+   * const status = await client.ping();
+   * console.log(status.status);
+   * ```
+   */
   ping(): Promise<HealthStatus> {
     return this.request<HealthStatus>("/health");
   }
 
-  /** Registers a new contract, or updates the name/network of one already registered at that address. */
+  /**
    * Walks a cursor-paginated endpoint, yielding each record in order and fetching the next page only once the
    * current one is consumed. Stops when `nextCursor` is `null`/absent, or when the api hands back the cursor it was
    * just given (which would otherwise refetch the same page forever).
@@ -332,12 +339,16 @@ export class StellarLensClient {
   }
 
   /** Registers a new contract. Throws StellarLensApiError (409) with existingId when the address is already registered; use PATCH to update it. */
-  registerContract(input: RegisterContractInput): Promise<Contract> {
-    return this.request<Contract>("/contracts", {
-      method: "POST",
-      body: JSON.stringify(input)
-    });
-  /** Registers a new contract, or updates the name/network of one already registered at that address. */
+  /**
+   * @example
+   * ```ts
+   * const contract = await client.registerContract({
+   *   address: "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+   *   network: "testnet",
+   *   name: "XLM SAC"
+   * });
+   * ```
+   */
   registerContract(input: RegisterContractInput, options?: RequestOptions): Promise<Contract> {
     return this.request<Contract>(
       "/contracts",
@@ -350,6 +361,12 @@ export class StellarLensClient {
   }
 
   /** Cursor-paginated registered contracts, ordered by id. Filter with `name` (substring) and `network`. */
+  /**
+   * @example
+   * ```ts
+   * const page = await client.listContracts({ network: "testnet", limit: 20 });
+   * ```
+   */
   async listContracts(params?: ListContractsParams, options?: RequestOptions): Promise<Page<Contract>> {
     assertValidLimit(params?.limit);
     return this.request<Page<Contract>>(`/contracts${buildQuery(params)}`, undefined, options);
@@ -358,6 +375,14 @@ export class StellarLensClient {
   /**
    * Registers up to 100 contracts in one request (`POST /contracts/bulk`), reporting a result per
    * item. Unlike `registerContract`, already-registered addresses are left untouched (`existing`).
+   */
+  /**
+   * @example
+   * ```ts
+   * const res = await client.registerContractsBulk({
+   *   contracts: [{ address: "CDLZ...", network: "testnet", name: "Token" }]
+   * });
+   * ```
    */
   registerContractsBulk(
     items: BulkRegisterContractItem[],
@@ -378,10 +403,24 @@ export class StellarLensClient {
    * `nextCursor` until it comes back `null`. Pass `cursor` to resume part-way through. `options` (signal,
    * timeout) apply to each page request.
    */
+  /**
+   * @example
+   * ```ts
+   * for await (const contract of client.listAllContracts({ network: "testnet" })) {
+   *   console.log(contract.id, contract.address);
+   * }
+   * ```
+   */
   listAllContracts(params?: ListContractsParams, options?: RequestOptions): AsyncGenerator<Contract, void, undefined> {
     return this.paginate(params?.cursor, (cursor) => this.listContracts({ ...params, cursor }, options));
   }
 
+  /**
+   * @example
+   * ```ts
+   * const contract = await client.getContract(1);
+   * ```
+   */
   getContract(id: number, options?: RequestOptions): Promise<Contract> {
     return this.request<Contract>(`/contracts/${id}`, undefined, options);
   }
@@ -390,6 +429,12 @@ export class StellarLensClient {
    * Deletes a registered contract (`DELETE /contracts/:id`). Resolves once the api answers `204 No Content`;
    * any error status — e.g. `404` for an unknown id — rejects with a {@link StellarLensApiError}.
    */
+  /**
+   * @example
+   * ```ts
+   * await client.deleteContract(1);
+   * ```
+   */
   async deleteContract(id: number, options?: RequestOptions): Promise<void> {
     await this.request<void>(`/contracts/${id}`, { method: "DELETE" }, options);
   }
@@ -397,6 +442,12 @@ export class StellarLensClient {
   /**
    * Cursor-paginated events for a contract, oldest first. Pass `order: "desc"` to page newest-first instead
    * (`{ order: "desc", limit: 1 }` returns the latest event).
+   */
+  /**
+   * @example
+   * ```ts
+   * const page = await client.listEvents(1, { limit: 50 });
+   * ```
    */
   async listEvents(
     contractId: number,
@@ -421,6 +472,14 @@ export class StellarLensClient {
    * }
    * ```
    */
+  /**
+   * @example
+   * ```ts
+   * for await (const event of client.listAllEvents(1)) {
+   *   console.log(event.id, event.topics);
+   * }
+   * ```
+   */
   listAllEvents(
     contractId: number,
     params?: ListEventsParams,
@@ -438,6 +497,14 @@ export class StellarLensClient {
    * const controller = new AbortController();
    * for await (const event of client.watchEvents(contractId, { startAt: "latest", signal: controller.signal })) {
    *   console.log(event.id, event.decodedData?.decoded.topic);
+   * }
+   * ```
+   */
+  /**
+   * @example
+   * ```ts
+   * for await (const event of client.watchEvents(1, { startAt: "latest" })) {
+   *   console.log(event.id);
    * }
    * ```
    */
@@ -507,6 +574,12 @@ export class StellarLensClient {
   }
 
   /** Cursor-paginated token transfers for a contract, oldest first. */
+  /**
+   * @example
+   * ```ts
+   * const page = await client.listTransfers(1, { limit: 25 });
+   * ```
+   */
   async listTransfers(
     contractId: number,
     params?: ListTransfersParams,
@@ -524,6 +597,14 @@ export class StellarLensClient {
    * Iterates every token transfer for a contract matching the filters, oldest first, fetching pages lazily and
    * following `nextCursor` until it comes back `null`. Pass `cursor` to resume part-way through.
    */
+  /**
+   * @example
+   * ```ts
+   * for await (const tx of client.listAllTransfers(1)) {
+   *   console.log(tx.from, tx.to, tx.amount);
+   * }
+   * ```
+   */
   listAllTransfers(
     contractId: number,
     params?: ListTransfersParams,
@@ -535,6 +616,12 @@ export class StellarLensClient {
   }
 
   /** Transfer summary stats for a contract, optionally scoped to a time window. */
+  /**
+   * @example
+   * ```ts
+   * const stats = await client.getStats(1);
+   * ```
+   */
   getStats(contractId: number, params?: GetStatsParams, options?: RequestOptions): Promise<ContractStats> {
     return this.request<ContractStats>(`/contracts/${contractId}/stats${buildQuery(params)}`, undefined, options);
   }
@@ -542,6 +629,12 @@ export class StellarLensClient {
   /**
    * Registers a webhook for a contract. The response includes the signing `secret`, which is only returned
    * here (and on secret rotation) — store it, it can't be fetched again.
+   */
+  /**
+   * @example
+   * ```ts
+   * const hook = await client.registerWebhook(1, { url: "https://example.com/hook" });
+   * ```
    */
   registerWebhook(contractId: number, input: CreateWebhookInput): Promise<Webhook> {
     return this.request<Webhook>(`/contracts/${contractId}/webhooks`, {
@@ -551,16 +644,34 @@ export class StellarLensClient {
   }
 
   /** Every webhook registered for a contract (without their secrets). */
+  /**
+   * @example
+   * ```ts
+   * const hooks = await client.listWebhooks(1);
+   * ```
+   */
   listWebhooks(contractId: number): Promise<WebhookSummary[]> {
     return this.request<WebhookSummary[]>(`/contracts/${contractId}/webhooks`);
   }
 
   /** Deletes a webhook from a contract. Resolves once the api confirms (`204 No Content`). */
+  /**
+   * @example
+   * ```ts
+   * await client.removeWebhook(1, 7);
+   * ```
+   */
   removeWebhook(contractId: number, id: number): Promise<void> {
     return this.request<void>(`/contracts/${contractId}/webhooks/${id}`, { method: "DELETE" });
   }
 
   /** Lists every api key (`GET /api-keys`). The raw key value is never returned, only its metadata. */
+  /**
+   * @example
+   * ```ts
+   * const keys = await client.listApiKeys();
+   * ```
+   */
   listApiKeys(options?: RequestOptions): Promise<ApiKey[]> {
     return this.request<ApiKey[]>("/api-keys", undefined, options);
   }
@@ -568,6 +679,12 @@ export class StellarLensClient {
   /**
    * Revokes an api key (`DELETE /api-keys/:id`). Resolves once the api answers `204 No Content`;
    * idempotent, so revoking an already-revoked key succeeds.
+   */
+  /**
+   * @example
+   * ```ts
+   * await client.revokeApiKey(3);
+   * ```
    */
   revokeApiKey(id: number, options?: RequestOptions): Promise<void> {
     return this.request<void>(`/api-keys/${id}`, { method: "DELETE" }, options);
