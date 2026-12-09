@@ -18,6 +18,7 @@ export interface Contract {
   address: string;
   name: string | null;
   network: string;
+  lastIndexedAt?: string | null;
 }
 
 export interface CreateContractInput {

@@ -75,3 +75,24 @@ describe("ContractsTable", () => {
     await screen.findByText(/no contracts match/i);
   });
 });
+describe("ContractsTable last indexed timestamp", () => {
+  it("formats a valid lastIndexedAt timestamp and renders 'never' when missing or invalid", () => {
+    const iso = "2026-05-15T10:30:00.000Z";
+    const expectedFormatted = new Date(iso).toLocaleString();
+
+    render(
+      <ContractsTable
+        initialContracts={[
+          { id: 101, address: "CAAA1", name: "Indexed", network: "testnet", lastIndexedAt: iso },
+          { id: 102, address: "CBBB2", name: "Empty", network: "testnet", lastIndexedAt: null },
+          { id: 103, address: "CCCC3", name: "Malformed", network: "mainnet", lastIndexedAt: "not-a-date" }
+        ]}
+        initialNextCursor={null}
+      />
+    );
+
+    expect(screen.getByRole("columnheader", { name: /last indexed/i })).toBeInTheDocument();
+    expect(screen.getByText(expectedFormatted)).toBeInTheDocument();
+    expect(screen.getAllByText("never")).toHaveLength(2);
+  });
+});
