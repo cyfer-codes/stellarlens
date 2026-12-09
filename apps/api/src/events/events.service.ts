@@ -1,12 +1,8 @@
 import { Inject, Injectable } from "@nestjs/common";
-import { and, asc, desc, eq, gt, gte, lte, sql } from "drizzle-orm";
-import { contracts, events, type Database } from "@stellarlens/db";
-import { and, asc, eq, gt, gte, lte, sql } from "drizzle-orm";
-import { Observable, Subscription, interval, merge, of } from "rxjs";
-import { concatMap, map, takeUntil } from "rxjs/operators";
-import { Subject } from "rxjs";
 import { and, asc, desc, eq, gt, gte, lt, lte, sql } from "drizzle-orm";
-import { events, type Database } from "@stellarlens/db";
+import { contracts, events, type Database } from "@stellarlens/db";
+import { Observable, Subject, Subscription, interval } from "rxjs";
+import { takeUntil } from "rxjs/operators";
 import { ContractsService } from "../contracts/contracts.service";
 import { DATABASE } from "../database/database.module";
 import { FindEventsQueryDto } from "./dto/find-events-query.dto";
@@ -152,17 +148,12 @@ export class EventsService {
   async findByContract(contractId: number, query: FindEventsQueryDto) {
     await this.contractsService.findOne(contractId);
 
-    const direction = query.order === "desc" ? "desc" : "asc";
+    const descending = query.order === "desc";
     const conditions = [eq(events.contractId, contractId)];
 
-    const descending = query.order === "desc";
-
     if (query.cursor !== undefined) {
-      conditions.push(descending ? lt(events.id, query.cursor) : gt(events.id, query.cursor));
       conditions.push(
-        direction === "desc"
-          ? lt(events.id, query.cursor)
-          : gt(events.id, query.cursor)
+        descending ? lt(events.id, query.cursor) : gt(events.id, query.cursor)
       );
     }
     if (query.from) {
@@ -199,7 +190,6 @@ export class EventsService {
       .from(events)
       .where(and(...conditions))
       .orderBy(descending ? desc(events.id) : asc(events.id))
-      .orderBy(direction === "desc" ? desc(events.id) : asc(events.id))
       .limit(query.limit + 1);
 
     const hasMore = rows.length > query.limit;
@@ -226,6 +216,8 @@ export class EventsService {
       .innerJoin(contracts, eq(events.contractId, contracts.id))
       .orderBy(desc(events.ledger), desc(events.id))
       .limit(limit);
+  }
+
   async findByTxHash(hash: string) {
     return this.db
       .select()
