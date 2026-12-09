@@ -8,6 +8,7 @@ import {
   WEBHOOK_DELIVERY_RETENTION_DAYS,
 } from "./config.js";
 import { processEventsBatch } from "./events.js";
+import { measureIndexingLag } from "./lag.js";
 import { createLogger } from "./logger.js";
 import { createEndpointManager } from "./retry.js";
 import { startRegistryServer } from "./server.js";
@@ -34,8 +35,13 @@ async function main() {
 
   if (POLL_ONCE) {
     try {
-      const { indexedCount, cursor } = await processEventsBatch(db, endpoints);
-      log.info("poll cycle", { indexedCount, cursor });
+      const batch = await processEventsBatch(db, endpoints);
+      const { indexedCount, cursor } = batch;
+      const lastIndexedLedger = "lastIndexedLedger" in batch && typeof (batch as { lastIndexedLedger?: unknown }).lastIndexedLedger === "number"
+        ? (batch as { lastIndexedLedger: number }).lastIndexedLedger
+        : 0;
+      const { lagLedgers } = await measureIndexingLag(endpoints.server(), lastIndexedLedger);
+      log.info("poll cycle", { indexedCount, cursor, lagLedgers });
     } finally {
       await db.$client.end();
     }
@@ -51,8 +57,13 @@ async function main() {
 
   for (;;) {
     try {
-      const { indexedCount, cursor } = await processEventsBatch(db, endpoints);
-      log.info("poll cycle", { indexedCount, cursor });
+      const batch = await processEventsBatch(db, endpoints);
+      const { indexedCount, cursor } = batch;
+      const lastIndexedLedger = "lastIndexedLedger" in batch && typeof (batch as { lastIndexedLedger?: unknown }).lastIndexedLedger === "number"
+        ? (batch as { lastIndexedLedger: number }).lastIndexedLedger
+        : 0;
+      const { lagLedgers } = await measureIndexingLag(endpoints.server(), lastIndexedLedger);
+      log.info("poll cycle", { indexedCount, cursor, lagLedgers });
     } catch (err) {
       log.error("failed to process events batch", {
         error: err instanceof Error ? err.message : String(err),
