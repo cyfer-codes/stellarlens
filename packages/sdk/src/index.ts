@@ -7,6 +7,7 @@ export {
 } from "./client.js";
 export {
   StellarLensApiError,
+  isStellarLensApiError,
   StellarLensHookError,
   StellarLensTimeoutError,
   type StellarLensHook

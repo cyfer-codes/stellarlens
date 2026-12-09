@@ -20,6 +20,11 @@ export class StellarLensApiError extends Error {
  * Thrown when a request takes longer than its timeout (`timeoutMs` on the client or on the call). The request is
  * aborted before this is thrown. A caller's own `AbortSignal` rejects with that signal's `reason` instead.
  */
+/** Type guard returning true when `err` is an instance of {@link StellarLensApiError}. */
+export function isStellarLensApiError(err: unknown): err is StellarLensApiError {
+  return err instanceof StellarLensApiError;
+}
+
 export class StellarLensTimeoutError extends Error {
   readonly method: string;
   readonly url: string;
