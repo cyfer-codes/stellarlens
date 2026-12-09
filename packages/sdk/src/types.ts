@@ -11,6 +11,12 @@ type Schemas = components["schemas"];
 type QueryOf<Op extends keyof operations> = NonNullable<operations[Op]["parameters"]["query"]>;
 
 export type ApiError = Schemas["ApiError"];
+/** Standard JSON error body returned by the stellarlens API. */
+export interface ApiErrorBody {
+  statusCode: number;
+  message: string | string[];
+  error: string;
+}
 export type HealthStatus = Schemas["HealthStatus"];
 
 export type Contract = Schemas["Contract"];

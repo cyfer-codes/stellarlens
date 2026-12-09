@@ -1,10 +1,12 @@
+import type { ApiErrorBody } from "./types.js";
+
 export class StellarLensApiError extends Error {
   readonly status: number;
-  readonly body: unknown;
+  readonly body: ApiErrorBody | unknown;
   /** Existing contract id returned by POST /contracts when registration conflicts. */
   readonly existingId?: number;
 
-  constructor(status: number, body: unknown) {
+  constructor(status: number, body: ApiErrorBody | unknown) {
     super(`stellarlens api request failed with status ${status}`);
     this.name = "StellarLensApiError";
     this.status = status;
