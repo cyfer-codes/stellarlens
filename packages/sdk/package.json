@@ -38,8 +38,8 @@
     "access": "public"
   },
   "scripts": {
-    "build": "node init && tsup",
-    "dev": "node init && tsup --watch",
+    "build": "tsup",
+    "dev": "tsup --watch",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
